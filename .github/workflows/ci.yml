@@ -15,15 +15,54 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build & Test (Windows)
-    runs-on: windows-latest
+    name: Build & Test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            artifact: NetMonitor-windows-x64
+            ext: ".exe"
+          - name: Linux
+            os: ubuntu-latest
+            artifact: NetMonitor-linux-x64
+            ext: ""
+          - name: macOS
+            os: macos-latest
+            artifact: NetMonitor-macos-arm64
+            ext: ""
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up MSVC Developer Environment
+        if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Linux GUI system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libxkbcommon-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libasound2-dev \
+            libssl-dev \
+            libgtk-3-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -34,14 +73,14 @@ jobs:
       - name: Run unit tests
         run: cargo test
 
-      - name: Build release binary
+      - name: Build release binaries
         run: cargo build --release
 
       - name: Upload release executables artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NetMonitor-windows-x64
+          name: ${{ matrix.artifact }}
           path: |
-            target/release/netmonitor.exe
-            target/release/netmonitor-cli.exe
+            target/release/netmonitor${{ matrix.ext }}
+            target/release/netmonitor-cli${{ matrix.ext }}
           retention-days: 14
