@@ -1,0 +1,15 @@
+# Rust build artifacts
+/target/
+
+# Local runtime telemetry logs (contains personal Wi-Fi/network data)
+/data/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.swp
+*.swo
+.vscode/
+.idea/
