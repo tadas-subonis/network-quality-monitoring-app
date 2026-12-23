@@ -701,9 +701,68 @@ fn fmt_ms(v: Option<f32>) -> String {
         .unwrap_or_else(|| "—".to_string())
 }
 
+/// Exports probe snapshots within `range` as RFC-4180 CSV (ideal for Excel or ISP tickets).
+pub fn format_csv_report(data_dir: &Path, range: &TimeRange) -> String {
+    let mut out = String::from(
+        "timestamp,status,gateway_ms,ext_avg_ms,jitter_ms,ext_loss_pct,dns_avg_ms,dns_failed,http_avg_ms,http_failed,wifi_signal_pct,rx_mbps,tx_mbps,delta_errors,delta_discards,notes\n",
+    );
+    let path = data_dir.join("health-history.jsonl");
+    let Ok(file) = fs::File::open(path) else {
+        return out;
+    };
+    let reader = BufReader::new(file);
+    for line in reader.lines().map_while(Result::ok) {
+        let Ok(s) = serde_json::from_str::<HealthSnapshot>(&line) else {
+            continue;
+        };
+        if !range.contains(s.timestamp) {
+            continue;
+        }
+        out.push_str(&format_snapshot_csv_row(&s));
+    }
+    out
+}
+
+pub fn format_snapshot_csv_row(s: &HealthSnapshot) -> String {
+    let opt = |v: Option<f32>| v.map(|x| format!("{x:.2}")).unwrap_or_default();
+    let gw = opt(s.gateway_ping().and_then(|p| p.latency_ms));
+    let ext = opt(s.avg_external_ping_ms());
+    let jit = opt(s.avg_external_jitter_ms());
+    let dns = opt(s.avg_uncached_dns_ms().or_else(|| s.avg_dns_ms()));
+    let http = opt(s.avg_http_ms());
+    let sig = s
+        .wifi
+        .signal_percent
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let rx = opt(s.interface.rx_mbps);
+    let tx = opt(s.interface.tx_mbps);
+    let notes = s.notes.join("; ").replace('"', "\"\"");
+    format!(
+        "{},{},{},{},{},{:.1},{},{},{},{},{},{},{},{},{},\"{}\"\n",
+        s.timestamp.to_rfc3339(),
+        s.status.label(),
+        gw,
+        ext,
+        jit,
+        s.external_loss_pct(),
+        dns,
+        s.dns_failed_count(),
+        http,
+        s.http_failed_count(),
+        sig,
+        rx,
+        tx,
+        s.interface.delta_errors,
+        s.interface.delta_discards,
+        notes,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{HttpResult, InterfaceStats, WifiInfo};
 
     #[test]
     fn parses_durations() {
@@ -721,5 +780,30 @@ mod tests {
         assert!(parse_timestamp_arg("2026-12-23T15:30:45", false).is_ok());
         assert!(parse_timestamp_arg("15:30", false).is_ok());
         assert!(parse_timestamp_arg("2026-12-23T15:30:00+02:00", false).is_ok());
+    }
+
+    #[test]
+    fn formats_snapshot_csv_row_with_http_and_escaped_notes() {
+        let snap = HealthSnapshot {
+            timestamp: Local::now(),
+            status: OverallStatus::Healthy,
+            pings: vec![],
+            dns: vec![],
+            http: vec![HttpResult {
+                label: "Cloudflare HTTP".to_string(),
+                url: "http://cp.cloudflare.com/generate_204".to_string(),
+                status_code: Some(204),
+                latency_ms: Some(18.5),
+                success: true,
+                error: None,
+            }],
+            wifi: WifiInfo::default(),
+            interface: InterfaceStats::default(),
+            notes: vec!["note with \"quotes\"".to_string()],
+        };
+        let row = format_snapshot_csv_row(&snap);
+        assert!(row.contains(",Healthy,"));
+        assert!(row.contains(",18.50,0,"));
+        assert!(row.contains("\"note with \"\"quotes\"\"\""));
     }
 }

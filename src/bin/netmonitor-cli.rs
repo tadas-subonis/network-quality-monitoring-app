@@ -7,8 +7,10 @@ use chrono::{DateTime, Local};
 use netmonitor::models::{HealthSnapshot, OverallStatus, Severity};
 use netmonitor::monitor;
 use netmonitor::report::{
-    build_report, format_text_report, parse_duration_arg, parse_timestamp_arg, TimeRange,
+    build_report, format_csv_report, format_text_report, parse_duration_arg, parse_timestamp_arg,
+    TimeRange,
 };
+use netmonitor::speedtest;
 use netmonitor::store;
 
 #[tokio::main]
@@ -26,6 +28,8 @@ async fn main() {
         "monitor" => cmd_monitor(rest).await,
         "report" => cmd_report(rest),
         "probe" => cmd_probe(rest).await,
+        "serve" => cmd_serve(rest).await,
+        "speedtest" => cmd_speedtest(rest).await,
         "help" | "--help" | "-h" => {
             print_usage();
             Ok(())
@@ -50,7 +54,9 @@ USAGE:
 COMMANDS:
     monitor    Continuously probe network health and persist JSONL logs
     report     Analyze collected data over a specific time range
-    probe      Run a single diagnostic snapshot and print details
+    probe      Run a single diagnostic snapshot (ICMP, DNS, HTTP, optional IPv6)
+    serve      Start a TCP speedtest server (inspired by netbeat)
+    speedtest  Benchmark ping, download, and upload Mbps against a server
     help       Show this help message
 
 MONITOR OPTIONS:
@@ -63,19 +69,32 @@ REPORT OPTIONS:
     --from <ts>         Start time (RFC3339, YYYY-MM-DD[ HH:MM[:SS]], or HH:MM)
     --to <ts>           End time   (RFC3339, YYYY-MM-DD[ HH:MM[:SS]], or HH:MM)
     --last <dur>        Relative range ending now (e.g. 15m, 2h, 24h, 7d)
-    --format <fmt>      Output format: text or json (default: text)
+    --format <fmt>      Output format: text, json, or csv (default: text)
     --json              Shorthand for --format json
+    --csv               Shorthand for --format csv
     --data-dir <path>   Data directory (default: data)
 
 PROBE OPTIONS:
     --save              Append snapshot and any incidents to data/
+    --json              Print full snapshot as JSON
+    --ipv6              Also run a dual-stack IPv6 burst ping check
+
+SERVE OPTIONS:
+    --bind <addr>       Listen address (default: 0.0.0.0:9876)
+
+SPEEDTEST OPTIONS:
+    <host:port>         Target server address (e.g. 192.168.1.10:9876)
+    --duration <secs>   Duration per download/upload phase (default: 3)
+    --json              Print result as JSON
 
 EXAMPLES:
     netmonitor-cli monitor --interval 10
     netmonitor-cli monitor --interval 5 --count 6 --quiet
-    netmonitor-cli report --last 2h
+    netmonitor-cli probe --ipv6 --json
+    netmonitor-cli report --last 2h --csv > network.csv
     netmonitor-cli report --from \"16:15\" --to \"16:55\"
-    netmonitor-cli report --from \"2026-12-23 15:00\" --to \"2026-12-23 17:30\" --json
+    netmonitor-cli serve --bind 0.0.0.0:9876
+    netmonitor-cli speedtest 127.0.0.1:9876 --duration 3 --json
 "
     );
 }
@@ -203,10 +222,17 @@ async fn cmd_monitor(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum ReportFormat {
+    Text,
+    Json,
+    Csv,
+}
+
 fn cmd_report(args: &[String]) -> Result<(), String> {
     let mut from: Option<DateTime<Local>> = None;
     let mut to: Option<DateTime<Local>> = None;
-    let mut json_out = false;
+    let mut format = ReportFormat::Text;
     let mut data_dir = PathBuf::from("data");
 
     let mut i = 0;
@@ -232,14 +258,16 @@ fn cmd_report(args: &[String]) -> Result<(), String> {
             }
             "--format" => {
                 i += 1;
-                let v = args.get(i).ok_or("--format requires text or json")?;
-                match v.to_ascii_lowercase().as_str() {
-                    "text" => json_out = false,
-                    "json" => json_out = true,
-                    other => return Err(format!("Unknown format '{other}'. Use text or json.")),
-                }
+                let v = args.get(i).ok_or("--format requires text, json, or csv")?;
+                format = match v.to_ascii_lowercase().as_str() {
+                    "text" => ReportFormat::Text,
+                    "json" => ReportFormat::Json,
+                    "csv" => ReportFormat::Csv,
+                    other => return Err(format!("Unknown format '{other}'. Use text, json, or csv.")),
+                };
             }
-            "--json" => json_out = true,
+            "--json" => format = ReportFormat::Json,
+            "--csv" => format = ReportFormat::Csv,
             "--data-dir" => {
                 i += 1;
                 let v = args.get(i).ok_or("--data-dir requires a path")?;
@@ -251,23 +279,33 @@ fn cmd_report(args: &[String]) -> Result<(), String> {
     }
 
     let range = TimeRange { from, to };
-    let report = build_report(&data_dir, &range);
-
-    if json_out {
-        let json = serde_json::to_string_pretty(&report)
-            .map_err(|e| format!("Failed to serialize report: {e}"))?;
-        println!("{json}");
-    } else {
-        print!("{}", format_text_report(&report));
+    match format {
+        ReportFormat::Csv => {
+            print!("{}", format_csv_report(&data_dir, &range));
+        }
+        ReportFormat::Json => {
+            let report = build_report(&data_dir, &range);
+            let json = serde_json::to_string_pretty(&report)
+                .map_err(|e| format!("Failed to serialize report: {e}"))?;
+            println!("{json}");
+        }
+        ReportFormat::Text => {
+            let report = build_report(&data_dir, &range);
+            print!("{}", format_text_report(&report));
+        }
     }
     Ok(())
 }
 
 async fn cmd_probe(args: &[String]) -> Result<(), String> {
     let mut save = false;
+    let mut json_out = false;
+    let mut check_ipv6 = false;
     for a in args {
         match a.as_str() {
             "--save" => save = true,
+            "--json" => json_out = true,
+            "--ipv6" => check_ipv6 = true,
             other => return Err(format!("Unknown probe option '{other}'")),
         }
     }
@@ -275,12 +313,40 @@ async fn cmd_probe(args: &[String]) -> Result<(), String> {
     let prev = store::load_recent_history(1);
     let prev_iface = prev.last().map(|s| s.interface.clone());
     let prev_ts = prev.last().map(|s| s.timestamp);
-    let snap = monitor::run_probe(prev_iface, prev_ts).await;
+    let mut snap = monitor::run_probe(prev_iface, prev_ts).await;
+
+    if check_ipv6 {
+        let (label, target) = monitor::IPV6_PING_TARGET;
+        let v6 = tokio::task::spawn_blocking(move || monitor::ping_host_v6_burst(label, target, 3))
+            .await
+            .map_err(|e| format!("IPv6 probe failed: {e}"))?;
+        snap.pings.push(v6);
+    }
+
+    if save {
+        let mut offline_since = None;
+        let incs = store::detect_incidents(prev.last(), &snap, &mut offline_since);
+        store::append_snapshot(&snap);
+        for inc in &incs {
+            store::append_incident(inc);
+        }
+        if !json_out {
+            println!("Saved snapshot (+{} incidents) to data/.", incs.len());
+        }
+    }
+
+    if json_out {
+        let json = serde_json::to_string_pretty(&snap)
+            .map_err(|e| format!("Failed to serialize snapshot: {e}"))?;
+        println!("{json}");
+        return Ok(());
+    }
 
     println!("{}", format_snapshot_line(&snap));
     for p in &snap.pings {
+        let v = p.ip_version.unwrap_or(4);
         println!(
-            "  PING {:<11} ({:<13}) sent={} recv={} loss={:.0}% avg={} jitter={}",
+            "  PING [v{v}] {:<14} ({:<20}) sent={} recv={} loss={:.0}% avg={} jitter={}",
             p.label,
             p.target,
             p.sent,
@@ -298,6 +364,19 @@ async fn cmd_probe(args: &[String]) -> Result<(), String> {
             d.domain,
             fmt_opt_ms(d.latency_ms),
             d.resolved_ip.as_deref().unwrap_or("FAIL")
+        );
+    }
+    for h in &snap.http {
+        let status = h
+            .status_code
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "FAIL".to_string());
+        println!(
+            "  HTTP [{:<4}] {:<18} {} -> {}",
+            status,
+            h.label,
+            fmt_opt_ms(h.latency_ms),
+            h.error.as_deref().unwrap_or("OK")
         );
     }
     if snap.wifi.connected {
@@ -322,16 +401,58 @@ async fn cmd_probe(args: &[String]) -> Result<(), String> {
         snap.interface.tx_mbps
     );
 
-    if save {
-        let mut offline_since = None;
-        let incs = store::detect_incidents(prev.last(), &snap, &mut offline_since);
-        store::append_snapshot(&snap);
-        for inc in &incs {
-            store::append_incident(inc);
+    Ok(())
+}
+
+async fn cmd_serve(args: &[String]) -> Result<(), String> {
+    let mut bind = "0.0.0.0:9876".to_string();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--bind" => {
+                i += 1;
+                bind = args.get(i).ok_or("--bind requires an address")?.to_string();
+            }
+            other => return Err(format!("Unknown serve option '{other}'")),
         }
-        println!("Saved snapshot (+{} incidents) to data/.", incs.len());
+        i += 1;
+    }
+    speedtest::run_server(&bind).await
+}
+
+async fn cmd_speedtest(args: &[String]) -> Result<(), String> {
+    let mut target: Option<String> = None;
+    let mut duration_secs: u64 = 3;
+    let mut json_out = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--duration" => {
+                i += 1;
+                let v = args.get(i).ok_or("--duration requires seconds")?;
+                duration_secs = v.parse::<u64>().map_err(|_| format!("Invalid duration '{v}'"))?;
+                if duration_secs == 0 {
+                    return Err("--duration must be at least 1 second".to_string());
+                }
+            }
+            "--json" => json_out = true,
+            arg if arg.starts_with('-') => return Err(format!("Unknown speedtest option '{arg}'")),
+            pos => target = Some(pos.to_string()),
+        }
+        i += 1;
     }
 
+    let addr = target.ok_or("Usage: netmonitor-cli speedtest <host:port> [--duration <secs>] [--json]")?;
+    let res = speedtest::run_client(&addr, Duration::from_secs(duration_secs)).await?;
+
+    if json_out {
+        let json = serde_json::to_string_pretty(&res)
+            .map_err(|e| format!("Failed to serialize speedtest result: {e}"))?;
+        println!("{json}");
+    } else {
+        print!("{}", speedtest::format_speedtest_text(&res));
+    }
     Ok(())
 }
 

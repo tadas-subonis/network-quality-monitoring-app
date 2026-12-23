@@ -19,6 +19,18 @@ pub struct PingResult {
     pub received: u32,
     #[serde(default)]
     pub loss_pct: f32,
+    #[serde(default)]
+    pub ip_version: Option<u8>,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HttpResult {
+    pub label: String,
+    pub url: String,
+    pub status_code: Option<u16>,
+    pub latency_ms: Option<f32>,
     pub success: bool,
     pub error: Option<String>,
 }
@@ -97,6 +109,8 @@ pub struct HealthSnapshot {
     pub status: OverallStatus,
     pub pings: Vec<PingResult>,
     pub dns: Vec<DnsResult>,
+    #[serde(default)]
+    pub http: Vec<HttpResult>,
     pub wifi: WifiInfo,
     pub interface: InterfaceStats,
     pub notes: Vec<String>,
@@ -176,6 +190,19 @@ impl HealthSnapshot {
 
     pub fn dns_failed_count(&self) -> usize {
         self.dns.iter().filter(|d| !d.success).count()
+    }
+
+    pub fn http_failed_count(&self) -> usize {
+        self.http.iter().filter(|h| !h.success).count()
+    }
+
+    pub fn avg_http_ms(&self) -> Option<f32> {
+        let vals: Vec<f32> = self.http.iter().filter_map(|h| h.latency_ms).collect();
+        if vals.is_empty() {
+            None
+        } else {
+            Some(vals.iter().sum::<f32>() / vals.len() as f32)
+        }
     }
 }
 

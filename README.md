@@ -109,7 +109,8 @@ Each polling cycle runs asynchronously without freezing the UI:
 
 | Layer | Targets / Source | Metrics Collected |
 | :--- | :--- | :--- |
-| **Ping (Burst ICMP)** | Auto-detected Gateway, `1.1.1.1`, `8.8.8.8`, `9.9.9.9` | RTT (avg / min / max), jitter, packet loss %, sent/received counts |
+| **Ping (Burst ICMP)** | Auto-detected Gateway, `1.1.1.1`, `8.8.8.8`, `9.9.9.9` (+ optional IPv6 `2606:4700:4700::1111`) | RTT (avg / min / max), jitter, packet loss %, sent/received counts |
+| **HTTP Reachability** | `cp.cloudflare.com/generate_204`, `connectivitycheck.gstatic.com/generate_204` | Pure-Rust HTTP/1.1 `HEAD` status code & latency (catches captive portals / proxy failures) |
 | **DNS Resolution** | Direct UDP port 53 (`1.1.1.1`, Gateway) + OS resolver (`cloudflare.com`, `google.com`, `example.com`) | Uncached vs. cached lookup latency, resolved IP, failure count |
 | **Wi-Fi Radio** | `netsh wlan show interfaces` | SSID, BSSID, adapter, signal %, radio type (`802.11ax`/`ac`/etc.), band, channel, RX/TX link rates |
 | **Interface Health** | Windows 64-bit adapter counters (`netstat` / PowerShell fallback) | RX/TX throughput (Mbps), error & discard deltas |
@@ -156,9 +157,13 @@ cargo test
 Prefer headless background monitoring or automated reports? NetMonitor also ships with `netmonitor-cli`:
 
 ```powershell
-netmonitor-cli probe               # Run a single diagnostic snapshot
+netmonitor-cli probe                      # Single snapshot (ICMP, DNS, HTTP)
+netmonitor-cli probe --ipv6 --json        # Add dual-stack IPv6 check & output JSON
 netmonitor-cli monitor --interval 10 --quiet
-netmonitor-cli report              # Analyze collected JSONL logs over a time range
+netmonitor-cli report --last 2h           # Human-readable outage summary
+netmonitor-cli report --last 2h --csv > network.csv   # Export CSV for Excel / ISP support
+netmonitor-cli serve --bind 0.0.0.0:9876  # Start lightweight TCP speedtest server
+netmonitor-cli speedtest 127.0.0.1:9876 --duration 3 --json  # Ping, download & upload Mbps
 ```
 
 ---
@@ -180,7 +185,9 @@ Click **Logs Dir** inside the app header to open the `data/` folder next to the 
 
 ## Roadmap Ideas
 
-- [ ] CSV / HTML outage report export for sharing directly with ISP support
+- [x] CSV outage report export for sharing directly with ISP support (`netmonitor-cli report --csv`)
+- [x] HTTP application-layer reachability checks & optional dual-stack IPv6 probing
+- [x] Built-in pure-Rust TCP client/server throughput speedtest (`serve` / `speedtest`)
 - [ ] Configurable ping targets, DNS domains, and alert thresholds
 - [ ] System tray minimization & native Windows toast notifications on outages
 - [ ] Multi-adapter & Ethernet link speed dashboards

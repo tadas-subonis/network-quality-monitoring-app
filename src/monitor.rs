@@ -1,4 +1,5 @@
-use std::net::{Ipv4Addr, SocketAddrV4, ToSocketAddrs, UdpSocket};
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -6,8 +7,8 @@ use chrono::{DateTime, Local};
 use serde::Deserialize;
 
 use crate::models::{
-    DnsResult, HealthSnapshot, InterfaceStats, OverallStatus, PingResult, SystemLogEntry,
-    TracerouteReport, WifiInfo,
+    DnsResult, HealthSnapshot, HttpResult, InterfaceStats, OverallStatus, PingResult,
+    SystemLogEntry, TracerouteReport, WifiInfo,
 };
 
 #[cfg(target_os = "windows")]
@@ -20,6 +21,13 @@ pub const WELL_KNOWN_PINGS: &[(&str, &str)] = &[
 ];
 
 pub const DNS_TARGETS: &[&str] = &["cloudflare.com", "google.com", "example.com"];
+
+pub const HTTP_TARGETS: &[(&str, &str)] = &[
+    ("Cloudflare HTTP", "http://cp.cloudflare.com/generate_204"),
+    ("Google HTTP", "http://connectivitycheck.gstatic.com/generate_204"),
+];
+
+pub const IPV6_PING_TARGET: (&str, &str) = ("Cloudflare IPv6", "2606:4700:4700::1111");
 
 const BURST_COUNT: u32 = 3;
 
@@ -68,6 +76,13 @@ pub async fn run_probe(
         }));
     }
 
+    let mut http_handles = Vec::new();
+    for (label, url) in HTTP_TARGETS {
+        let l = (*label).to_string();
+        let u = (*url).to_string();
+        http_handles.push(tokio::task::spawn_blocking(move || check_http_probe(&l, &u)));
+    }
+
     let mut dns_handles = Vec::new();
     // Direct UDP port-53 uncached probes bypass Windows DNS cache
     dns_handles.push(tokio::task::spawn_blocking(|| {
@@ -98,14 +113,22 @@ pub async fn run_probe(
         }
     }
 
+    let mut http = Vec::with_capacity(http_handles.len());
+    for h in http_handles {
+        if let Ok(r) = h.await {
+            http.push(r);
+        }
+    }
+
     let interface = iface_handle.await.unwrap_or_default();
-    let (status, notes) = classify_snapshot(&pings, &dns, &wifi, &interface);
+    let (status, notes) = classify_snapshot(&pings, &dns, &http, &wifi, &interface);
 
     HealthSnapshot {
         timestamp: Local::now(),
         status,
         pings,
         dns,
+        http,
         wifi,
         interface,
         notes,
@@ -134,6 +157,7 @@ pub async fn run_traceroute(target: String, reason: String) -> TracerouteReport 
 fn classify_snapshot(
     pings: &[PingResult],
     dns: &[DnsResult],
+    http: &[HttpResult],
     wifi: &WifiInfo,
     iface: &InterfaceStats,
 ) -> (OverallStatus, Vec<String>) {
@@ -142,6 +166,7 @@ fn classify_snapshot(
     let ext_any_ok = ext.iter().any(|p| p.success);
     let gw_ok = pings.iter().find(|p| p.is_gateway).map(|p| p.success);
     let dns_fail = dns.iter().filter(|d| !d.success).count();
+    let http_fail = http.iter().filter(|h| !h.success).count();
 
     if !ext_any_ok && !ext.is_empty() {
         if gw_ok == Some(false) {
@@ -174,6 +199,14 @@ fn classify_snapshot(
     if dns_fail > 0 {
         degraded = true;
         notes.push(format!("{dns_fail}/{} DNS lookups failed", dns.len()));
+    }
+
+    if !http.is_empty() && http_fail == http.len() {
+        degraded = true;
+        notes.push(
+            "All HTTP connectivity checks failed (possible captive portal or proxy issue)"
+                .to_string(),
+        );
     }
 
     if let Some(max_ms) = ext.iter().filter_map(|p| p.latency_ms).reduce(f32::max) {
@@ -261,6 +294,7 @@ fn ping_host_burst(label: &str, target: &str, is_gateway: bool, count: u32) -> P
             sent: count,
             received: 0,
             loss_pct: 100.0,
+            ip_version: Some(4),
             success: false,
             error: Some(e.to_string()),
         },
@@ -309,6 +343,7 @@ pub fn parse_ping_burst(
             sent: sent_eff,
             received,
             loss_pct,
+            ip_version: Some(4),
             success: true,
             error: if received < sent_eff {
                 Some(format!("{received}/{sent_eff} replies"))
@@ -340,6 +375,7 @@ pub fn parse_ping_burst(
             sent: sent_eff,
             received: 0,
             loss_pct: 100.0,
+            ip_version: Some(4),
             success: false,
             error: Some(err),
         }
@@ -977,4 +1013,201 @@ Trace complete.
         assert_eq!(hops.len(), 3);
         assert!(hops[0].contains("192.168.1.254"));
     }
+
+    #[test]
+    fn parses_http_status_lines() {
+        assert_eq!(parse_http_status_code("HTTP/1.1 204 No Content\r\n"), Some(204));
+        assert_eq!(parse_http_status_code("HTTP/1.0 200 OK\r\n"), Some(200));
+        assert_eq!(parse_http_status_code("HTTP/1.1 302 Found\r\n"), Some(302));
+        assert_eq!(parse_http_status_code("not http"), None);
+    }
+
+    #[test]
+    fn splits_http_url_host_port_path() {
+        assert_eq!(
+            split_http_url("http://cp.cloudflare.com/generate_204"),
+            Some(("cp.cloudflare.com".to_string(), 80, "/generate_204".to_string()))
+        );
+        assert_eq!(
+            split_http_url("http://127.0.0.1:8080/health"),
+            Some(("127.0.0.1".to_string(), 8080, "/health".to_string()))
+        );
+        assert_eq!(
+            split_http_url("http://example.com"),
+            Some(("example.com".to_string(), 80, "/".to_string()))
+        );
+    }
+}
+
+/// Performs a pure-Rust HTTP/1.1 `HEAD` connectivity check with zero external TLS/curl deps.
+pub fn check_http_probe(label: &str, url: &str) -> HttpResult {
+    let Some((host, port, path)) = split_http_url(url) else {
+        return HttpResult {
+            label: label.to_string(),
+            url: url.to_string(),
+            status_code: None,
+            latency_ms: None,
+            success: false,
+            error: Some("Unsupported URL (expected http://...)".to_string()),
+        };
+    };
+
+    let start = Instant::now();
+    let timeout = Duration::from_secs(3);
+
+    let addr_res = format!("{host}:{port}").to_socket_addrs();
+    let mut addrs = match addr_res {
+        Ok(it) => it,
+        Err(e) => {
+            return HttpResult {
+                label: label.to_string(),
+                url: url.to_string(),
+                status_code: None,
+                latency_ms: None,
+                success: false,
+                error: Some(format!("Resolve failed: {e}")),
+            };
+        }
+    };
+
+    let Some(sock_addr) = addrs.next() else {
+        return HttpResult {
+            label: label.to_string(),
+            url: url.to_string(),
+            status_code: None,
+            latency_ms: None,
+            success: false,
+            error: Some("No address resolved".to_string()),
+        };
+    };
+
+    let mut stream = match TcpStream::connect_timeout(&sock_addr, timeout) {
+        Ok(s) => s,
+        Err(e) => {
+            return HttpResult {
+                label: label.to_string(),
+                url: url.to_string(),
+                status_code: None,
+                latency_ms: None,
+                success: false,
+                error: Some(format!("Connect failed: {e}")),
+            };
+        }
+    };
+
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+
+    let req = format!(
+        "HEAD {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: NetMonitor\r\nConnection: close\r\n\r\n"
+    );
+    if let Err(e) = stream.write_all(req.as_bytes()) {
+        return HttpResult {
+            label: label.to_string(),
+            url: url.to_string(),
+            status_code: None,
+            latency_ms: None,
+            success: false,
+            error: Some(format!("Write failed: {e}")),
+        };
+    }
+
+    let mut buf = [0u8; 256];
+    match stream.read(&mut buf) {
+        Ok(n) if n > 0 => {
+            let latency_ms = start.elapsed().as_secs_f32() * 1000.0;
+            let text = String::from_utf8_lossy(&buf[..n]);
+            let code = parse_http_status_code(&text);
+            let ok = matches!(code, Some(200..=399));
+            HttpResult {
+                label: label.to_string(),
+                url: url.to_string(),
+                status_code: code,
+                latency_ms: Some(latency_ms),
+                success: ok,
+                error: if ok {
+                    None
+                } else {
+                    Some(format!("Unexpected HTTP status {:?}", code))
+                },
+            }
+        }
+        Ok(_) => HttpResult {
+            label: label.to_string(),
+            url: url.to_string(),
+            status_code: None,
+            latency_ms: None,
+            success: false,
+            error: Some("Empty HTTP response".to_string()),
+        },
+        Err(e) => HttpResult {
+            label: label.to_string(),
+            url: url.to_string(),
+            status_code: None,
+            latency_ms: None,
+            success: false,
+            error: Some(format!("Read failed: {e}")),
+        },
+    }
+}
+
+/// Optional dual-stack IPv6 burst ping check (inspired by `netpulse`).
+pub fn ping_host_v6_burst(label: &str, target: &str, count: u32) -> PingResult {
+    let count_str = count.to_string();
+    let result = hidden_command("ping")
+        .args(["-6", "-n", &count_str, "-w", "1000", target])
+        .output();
+
+    match result {
+        Ok(out) => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let mut res = parse_ping_burst(label, target, false, count, &text);
+            res.ip_version = Some(6);
+            res
+        }
+        Err(e) => PingResult {
+            label: label.to_string(),
+            target: target.to_string(),
+            is_gateway: false,
+            latency_ms: None,
+            min_ms: None,
+            max_ms: None,
+            jitter_ms: None,
+            sent: count,
+            received: 0,
+            loss_pct: 100.0,
+            ip_version: Some(6),
+            success: false,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+pub fn split_http_url(url: &str) -> Option<(String, u16, String)> {
+    let rest = url.strip_prefix("http://")?;
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], rest[idx..].to_string()),
+        None => (rest, "/".to_string()),
+    };
+    let (host, port) = match authority.rfind(':') {
+        Some(idx) if authority[idx + 1..].chars().all(|c| c.is_ascii_digit()) => {
+            let p = authority[idx + 1..].parse::<u16>().ok()?;
+            (authority[..idx].to_string(), p)
+        }
+        _ => (authority.to_string(), 80),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some((host, port, path))
+}
+
+pub fn parse_http_status_code(response: &str) -> Option<u16> {
+    let first_line = response.lines().next()?;
+    let mut parts = first_line.split_whitespace();
+    let proto = parts.next()?;
+    if !proto.starts_with("HTTP/") {
+        return None;
+    }
+    parts.next()?.parse::<u16>().ok()
 }
