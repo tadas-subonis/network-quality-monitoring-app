@@ -10,6 +10,7 @@ A lightweight, native **Windows desktop network monitor** built with **Rust** an
 
 [![CI](https://github.com/tadas-subonis/network-quality-monitoring-app/actions/workflows/ci.yml/badge.svg)](https://github.com/tadas-subonis/network-quality-monitoring-app/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/tadas-subonis/network-quality-monitoring-app?include_prereleases&label=release&color=00c8ff)](https://github.com/tadas-subonis/network-quality-monitoring-app/releases)
+[![Crates.io](https://img.shields.io/crates/v/netmonitor?color=fc8d62&logo=rust)](https://crates.io/crates/netmonitor)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6?logo=windows&logoColor=white)](https://github.com/tadas-subonis/network-quality-monitoring-app)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust%202024-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![GUI: iced 0.14](https://img.shields.io/badge/GUI-iced%200.14-38bdf8)](https://iced.rs/)
