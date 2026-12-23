@@ -2,9 +2,14 @@ name: Release
 
 on:
   push:
+    branches: [main, master]
     tags:
       - "v*"
   workflow_dispatch:
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -14,12 +19,45 @@ permissions:
 
 jobs:
   release:
-    name: Build & Publish Windows Release
+    name: Build, Tag & Publish Windows Release
     runs-on: windows-latest
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (!contains(github.event.head_commit.message, '[skip release]') &&
+       !contains(github.event.head_commit.message, '[skip ci]'))
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release version tag
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            $tag = "${{ github.ref_name }}"
+            $createTag = "false"
+            Write-Host "Using pushed tag: $tag"
+          } else {
+            git fetch --tags --force
+            $latest = git tag --list "v[0-9]*.[0-9]*.[0-9]*" --sort=-v:refname | Select-Object -First 1
+            if (-not $latest) {
+              $tag = "v0.1.0"
+            } elseif ($latest -match '^v(\d+)\.(\d+)\.(\d+)$') {
+              $major = [int]$matches[1]
+              $minor = [int]$matches[2]
+              $patch = [int]$matches[3] + 1
+              $tag = "v$major.$minor.$patch"
+            } else {
+              throw "Latest tag '$latest' does not match vX.Y.Z"
+            }
+            $createTag = "true"
+            Write-Host "Auto-bumping from '$latest' to next tag: $tag"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "create_tag=$createTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Set up MSVC Developer Environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -39,7 +77,7 @@ jobs:
       - name: Package Windows archive
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}"
+          $version = "${{ steps.version.outputs.tag }}"
           $dist = "dist/NetPulse-$version-windows-x64"
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item "target/release/network-health-monitor.exe" "$dist/NetPulse.exe"
@@ -48,9 +86,20 @@ jobs:
           Copy-Item "LICENSE" "$dist/LICENSE"
           Compress-Archive -Path "$dist/*" -DestinationPath "dist/NetPulse-$version-windows-x64.zip" -Force
 
+      - name: Create and push git tag
+        if: steps.version.outputs.create_tag == 'true'
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "Release $tag"
+          git push origin "$tag"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
           generate_release_notes: true
-          files: dist/NetPulse-${{ github.ref_name }}-windows-x64.zip
+          files: dist/NetPulse-${{ steps.version.outputs.tag }}-windows-x64.zip
