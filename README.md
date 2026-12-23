@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="NetPulse Icon" width="96" height="96" />
+<img src="assets/icon.png" alt="NetMonitor Icon" width="96" height="96" />
 
-# NetPulse — Network Quality Monitoring App
+# NetMonitor — Network Quality Monitoring App
 
 **Catch silent Wi-Fi drops, packet loss, jitter, DNS timeouts, and ISP outages before your next video call or game crashes.**
 
@@ -19,7 +19,7 @@ A lightweight, native **Windows desktop network monitor** built with **Rust** an
 
 <br />
 
-<img src="docs/screenshots/overview.png" alt="NetPulse Overview Dashboard — real-time link score gauge, ping latency sparklines, Wi-Fi signal strength, availability timeline, and latency spectrum chart" width="100%" />
+<img src="docs/screenshots/overview.png" alt="NetMonitor Overview Dashboard — real-time link score gauge, ping latency sparklines, Wi-Fi signal strength, availability timeline, and latency spectrum chart" width="100%" />
 
 </div>
 
@@ -27,7 +27,7 @@ A lightweight, native **Windows desktop network monitor** built with **Rust** an
 
 ## Stop Guessing Whether It's Your Wi-Fi or Your ISP
 
-When your connection stutters, standard speed tests only tell you what happened for 10 seconds *after* the problem is already gone. **NetPulse** runs continuously in the background on your Windows PC, measuring every layer of your network stack every 5–60 seconds and writing timestamped evidence straight to disk.
+When your connection stutters, standard speed tests only tell you what happened for 10 seconds *after* the problem is already gone. **NetMonitor** runs continuously in the background on your Windows PC, measuring every layer of your network stack every 5–60 seconds and writing timestamped evidence straight to disk.
 
 - **Zoom / Teams / Discord freezing?** Spot micro packet loss and jitter spikes the moment they happen.
 - **Router vs. ISP blame game?** Compare your local default gateway against `1.1.1.1`, `8.8.8.8`, and `9.9.9.9` side by side.
@@ -63,12 +63,12 @@ When your connection stutters, standard speed tests only tell you what happened 
 ### Automated Incident Detection & Actionable Hints
 Filter critical outages from latency/packet-loss warnings and see immediately whether the issue is your local Wi-Fi adapter, router, DNS, or upstream ISP.
 
-<img src="docs/screenshots/incidents.png" alt="NetPulse Incidents tab showing critical outage, Wi-Fi disconnect, packet loss, latency spike, and recovery alerts with diagnostic hints" width="100%" />
+<img src="docs/screenshots/incidents.png" alt="NetMonitor Incidents tab showing critical outage, Wi-Fi disconnect, packet loss, latency spike, and recovery alerts with diagnostic hints" width="100%" />
 
 ### Automatic Traceroute & Windows Event Logs
 Correlate network drops with hop-by-hop traceroute diagnostics and Windows `WLAN-AutoConfig`, `DNS-Client`, `Tcpip`, and Wi-Fi adapter warnings.
 
-<img src="docs/screenshots/event-logs.png" alt="NetPulse Event Logs tab showing auto-captured traceroute hops alongside Windows DNS-Client, WLAN-AutoConfig, and Tcpip events" width="100%" />
+<img src="docs/screenshots/event-logs.png" alt="NetMonitor Event Logs tab showing auto-captured traceroute hops alongside Windows DNS-Client, WLAN-AutoConfig, and Tcpip events" width="100%" />
 
 ---
 
@@ -78,7 +78,7 @@ Each polling cycle runs asynchronously without freezing the UI:
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────┐
-│                     NetPulse Probe Cycle (5s–60s)                   │
+│                     NetMonitor Probe Cycle (5s–60s)                   │
 ├─────────────────┬─────────────────┬────────────────┬────────────────┤
 │ Burst ICMP Ping │ Direct UDP DNS  │ Wi-Fi & NIC    │ Windows Events │
 │ • Local Gateway │ • 1.1.1.1 (raw) │ • netsh wlan   │ • WLAN-AutoCfg │
@@ -119,11 +119,17 @@ Each polling cycle runs asynchronously without freezing the UI:
 ## Quick Start
 
 ### Option 1: Download Pre-Built Executable (Recommended)
-1. Grab the latest `NetPulse-v*-windows-x64.zip` from **[Releases](https://github.com/tadas-subonis/network-quality-monitoring-app/releases)** (or download the latest CI build artifact from the **[Actions](https://github.com/tadas-subonis/network-quality-monitoring-app/actions)** tab).
+1. Grab the latest `NetMonitor-v*-windows-x64.zip` from **[Releases](https://github.com/tadas-subonis/network-quality-monitoring-app/releases)** (or download the latest CI build artifact from the **[Actions](https://github.com/tadas-subonis/network-quality-monitoring-app/actions)** tab).
 2. Extract it to any folder on your Windows 10/11 PC.
-3. Run **`NetPulse.exe`** — no installer or admin rights required for standard monitoring.
+3. Run **`NetMonitor.exe`** — no installer or admin rights required for standard monitoring.
 
-### Option 2: Build from Source
+### Option 2: Install via Cargo
+
+```powershell
+cargo install netmonitor
+```
+
+### Option 3: Build from Source
 
 **Prerequisites:**
 - Windows 10 or Windows 11
@@ -144,14 +150,14 @@ Run the unit test suite:
 cargo test
 ```
 
-### Companion CLI (`netpulse-cli`)
+### Companion CLI (`netmonitor-cli`)
 
-Prefer headless background monitoring or automated reports? NetPulse also ships with `netpulse-cli`:
+Prefer headless background monitoring or automated reports? NetMonitor also ships with `netmonitor-cli`:
 
 ```powershell
-netpulse-cli probe               # Run a single diagnostic snapshot
-netpulse-cli monitor --interval 10 --quiet
-netpulse-cli report              # Analyze collected JSONL logs over a time range
+netmonitor-cli probe               # Run a single diagnostic snapshot
+netmonitor-cli monitor --interval 10 --quiet
+netmonitor-cli report              # Analyze collected JSONL logs over a time range
 ```
 
 ---
@@ -167,7 +173,7 @@ Click **Logs Dir** inside the app header to open the `data/` folder next to the 
 | `data/system-logs.jsonl` | Deduplicated Windows network event log entries |
 | `data/traceroutes.jsonl` | Auto-captured and manual hop-by-hop traceroute reports |
 
-> **Privacy note:** All logs stay strictly on your local disk. NetPulse does not collect analytics, send crash reports, or connect to any third-party backend.
+> **Privacy note:** All logs stay strictly on your local disk. NetMonitor does not collect analytics, send crash reports, or connect to any third-party backend.
 
 ---
 
@@ -198,5 +204,5 @@ Licensed under the **[MIT License](LICENSE)** © 2026 Tadas Subonis.
 ---
 
 <div align="center">
-  <sub>If NetPulse helped you catch an annoying Wi-Fi drop or prove an ISP outage, consider giving it a ⭐ on GitHub!</sub>
+  <sub>If NetMonitor helped you catch an annoying Wi-Fi drop or prove an ISP outage, consider giving it a ⭐ on GitHub!</sub>
 </div>

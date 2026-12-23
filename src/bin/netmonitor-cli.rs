@@ -4,12 +4,12 @@ use std::process;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
-use network_health_monitor::models::{HealthSnapshot, OverallStatus, Severity};
-use network_health_monitor::monitor;
-use network_health_monitor::report::{
+use netmonitor::models::{HealthSnapshot, OverallStatus, Severity};
+use netmonitor::monitor;
+use netmonitor::report::{
     build_report, format_text_report, parse_duration_arg, parse_timestamp_arg, TimeRange,
 };
-use network_health_monitor::store;
+use netmonitor::store;
 
 #[tokio::main]
 async fn main() {
@@ -30,7 +30,7 @@ async fn main() {
             print_usage();
             Ok(())
         }
-        other => Err(format!("Unknown command '{other}'. Run `netpulse-cli help` for usage.")),
+        other => Err(format!("Unknown command '{other}'. Run `netmonitor-cli help` for usage.")),
     };
 
     if let Err(err) = result {
@@ -42,10 +42,10 @@ async fn main() {
 fn print_usage() {
     println!(
         "\
-NetPulse CLI — Network Health Collector & Report Generator
+NetMonitor CLI — Network Health Collector & Report Generator
 
 USAGE:
-    netpulse-cli <COMMAND> [OPTIONS]
+    netmonitor-cli <COMMAND> [OPTIONS]
 
 COMMANDS:
     monitor    Continuously probe network health and persist JSONL logs
@@ -71,11 +71,11 @@ PROBE OPTIONS:
     --save              Append snapshot and any incidents to data/
 
 EXAMPLES:
-    netpulse-cli monitor --interval 10
-    netpulse-cli monitor --interval 5 --count 6 --quiet
-    netpulse-cli report --last 2h
-    netpulse-cli report --from \"16:15\" --to \"16:55\"
-    netpulse-cli report --from \"2026-12-23 15:00\" --to \"2026-12-23 17:30\" --json
+    netmonitor-cli monitor --interval 10
+    netmonitor-cli monitor --interval 5 --count 6 --quiet
+    netmonitor-cli report --last 2h
+    netmonitor-cli report --from \"16:15\" --to \"16:55\"
+    netmonitor-cli report --from \"2026-12-23 15:00\" --to \"2026-12-23 17:30\" --json
 "
     );
 }
@@ -115,7 +115,7 @@ async fn cmd_monitor(args: &[String]) -> Result<(), String> {
     let mut last_trace_at: Option<DateTime<Local>> = None;
 
     println!(
-        "NetPulse CLI monitoring every {interval_secs}s (saving to data/). Press Ctrl+C to stop."
+        "NetMonitor CLI monitoring every {interval_secs}s (saving to data/). Press Ctrl+C to stop."
     );
 
     if fetch_logs {

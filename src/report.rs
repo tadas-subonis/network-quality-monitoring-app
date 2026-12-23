@@ -541,7 +541,7 @@ fn calc_stats(vals: &mut [f32]) -> (Option<f32>, Option<f32>, Option<f32>, Optio
 
 pub fn format_text_report(r: &NetworkReport) -> String {
     let mut out = String::new();
-    out.push_str("=== NetPulse Network Health Report ===\n");
+    out.push_str("=== NetMonitor Network Health Report ===\n");
     if r.total_samples == 0 {
         out.push_str("No snapshots found in the selected time range.\n");
         return out;

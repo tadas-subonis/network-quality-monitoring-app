@@ -1,8 +1,8 @@
 [package]
-name = "network-health-monitor"
+name = "netmonitor"
 version = "0.1.0"
 edition = "2024"
-description = "NetPulse — lightweight Windows desktop app for real-time internet, Wi-Fi, DNS, and packet-loss monitoring with persistent outage logs."
+description = "NetMonitor — lightweight Windows desktop app for real-time internet, Wi-Fi, DNS, and packet-loss monitoring with persistent outage logs."
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/tadas-subonis/network-quality-monitoring-app"

@@ -1,7 +1,7 @@
 mod chart;
 mod theme;
 
-use network_health_monitor::{models, monitor, store};
+use netmonitor::{models, monitor, store};
 
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ use crate::chart::{
     compute_health_score, HealthGauge, LatencyBar, LatencyChart, Sparkline, UptimeStrip,
     COLOR_CF, COLOR_GOOGLE, COLOR_GW, COLOR_QUAD9,
 };
-use network_health_monitor::models::{
+use netmonitor::models::{
     HealthSnapshot, Incident, IncidentFilter, OverallStatus, Severity, SystemLogEntry, Tab,
     TracerouteReport,
 };
@@ -131,7 +131,7 @@ impl App {
     }
 
     fn title(&self) -> String {
-        "NetPulse — Network Telemetry".to_string()
+        "NetMonitor — Network Telemetry".to_string()
     }
 
     fn theme(&self) -> Theme {
@@ -345,7 +345,7 @@ impl App {
 
         let title_col = column![
             row![
-                text("NetPulse").size(22).color(TEXT_ICE),
+                text("NetMonitor").size(22).color(TEXT_ICE),
                 status_pill,
             ]
             .spacing(12)

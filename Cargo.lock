@@ -1752,7 +1752,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "network-health-monitor"
+name = "netmonitor"
 version = "0.1.0"
 dependencies = [
  "chrono",

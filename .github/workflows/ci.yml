@@ -40,8 +40,8 @@ jobs:
       - name: Upload release executables artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NetPulse-windows-x64
+          name: NetMonitor-windows-x64
           path: |
-            target/release/network-health-monitor.exe
-            target/release/netpulse-cli.exe
+            target/release/netmonitor.exe
+            target/release/netmonitor-cli.exe
           retention-days: 14

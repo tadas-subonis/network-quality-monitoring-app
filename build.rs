@@ -4,19 +4,19 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
-    println!("cargo:rerun-if-changed=assets/netpulse.rc");
+    println!("cargo:rerun-if-changed=assets/netmonitor.rc");
 
     #[cfg(target_os = "windows")]
     {
         let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR missing"));
-        let res_path = out_dir.join("netpulse.res");
+        let res_path = out_dir.join("netmonitor.res");
 
         let status = Command::new("rc.exe")
             .args([
                 "/nologo",
                 "/fo",
                 res_path.to_str().expect("valid utf8 path"),
-                "assets/netpulse.rc",
+                "assets/netmonitor.rc",
             ])
             .status();
 
